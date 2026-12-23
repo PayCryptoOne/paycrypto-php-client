@@ -1,7 +1,7 @@
 {
   "name": "paycryptoone/paycrypto-php-client",
   "description": "PHP client preconfigured for paycrypto.one",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "type": "library",
   "license": "MIT",
   "require": {
@@ -29,9 +29,20 @@
       "PayCrypto\\Client\\": "src/"
     }
   },
+  "archive": {
+    "exclude": [
+      "/vendor",
+      "/composer.lock",
+      "/composer.phar",
+      "/.env",
+      "/.env.*",
+      "!/.env.example"
+    ]
+  },
   "minimum-stability": "stable",
   "prefer-stable": true,
   "scripts": {
+    "test": "php tests/contract.php",
     "smoke": "php scripts/smoke.php",
     "e2e": "php scripts/e2e.php"
   }
