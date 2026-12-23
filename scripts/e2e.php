@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 require __DIR__ . '/../vendor/autoload.php';
 
-use cryptoscan\command\InvoiceConfirm;
 use cryptoscan\command\InvoiceCreate;
 use cryptoscan\command\WidgetCreate;
 use cryptoscan\contract\FailureInterface;
 use cryptoscan\exception\AuthFailureException;
 use cryptoscan\exception\ClientFailureException;
 use cryptoscan\exception\InvalidDataException;
-use PayCrypto\Client\PayCryptoClientFactory;
+use PayCrypto\Client\Env;
+use PayCrypto\Client\PayCryptoClient;
 
 final class TestRunner
 {
@@ -61,19 +61,27 @@ function assertFailureStatus(ClientFailureException $e, int $expectedStatus): vo
 function run(): void
 {
     $runner = new TestRunner();
-    $client = PayCryptoClientFactory::createFromEnv('signature');
-    $clientPrivate = PayCryptoClientFactory::createFromEnv('private-key');
-    $invoiceId = 0;
+    $baseUrl = Env::get('PAYCRYPTO_BASE_URL');
+    $publicKey = Env::get('PAYCRYPTO_PUBLIC_KEY');
+    $client = new PayCryptoClient($publicKey, Env::get('PAYCRYPTO_PRIVATE_KEY'), $baseUrl);
+    $option = $client->getPaymentOptions()[0] ?? null;
+    if ($option === null) {
+        throw new RuntimeException('E2E requires a merchant with an available payment option');
+    }
+    $invoiceId = '';
     $orderId = 'paycrypto-e2e-' . time();
     $widgetOrderId = 'paycrypto-widget-' . time();
 
-    $runner->run('invoiceCreate signature', function () use ($client, $orderId, &$invoiceId): void {
+    $runner->run('invoiceCreate signature', function () use ($client, $option, $orderId, &$invoiceId): void {
         $command = new InvoiceCreate(15.75, $orderId);
-        $command->setCurrency('USD')->setCryptocurrency('USDT')->setNetwork('TRC-20')->setMetadata('paycrypto-php-e2e');
+        $command->setCurrency('USD')
+            ->setCryptocurrency($option->getCryptocurrency())
+            ->setNetwork($option->getNetwork())
+            ->setMetadata('paycrypto-php-e2e');
         $result = $client->invoiceCreate($command);
         assertTrue($result->isSuccess() === true, 'invoiceCreate isSuccess=false');
-        $invoiceId = (int)$result->getId();
-        assertTrue($invoiceId > 0, 'invoice id must be > 0');
+        $invoiceId = $result->getId();
+        assertTrue(is_string($invoiceId) && $invoiceId !== '', 'invoice UUID is empty');
         assertTrue($result->getFinalAmount() !== '', 'final amount is empty');
         assertTrue($result->getWallet() !== '', 'wallet is empty');
     });
@@ -81,7 +89,7 @@ function run(): void
     $runner->run('invoiceDetail', function () use ($client, $orderId, &$invoiceId): void {
         $detail = $client->invoiceDetail($invoiceId);
         assertTrue($detail->isSuccess() === true, 'invoiceDetail isSuccess=false');
-        assertTrue((int)$detail->getId() === $invoiceId, 'invoiceDetail id mismatch');
+        assertTrue($detail->getId() === $invoiceId, 'invoiceDetail id mismatch');
         assertTrue($detail->getClientReferenceId() === $orderId, 'client_reference_id mismatch');
     });
 
@@ -112,20 +120,17 @@ function run(): void
         assertTrue(count($list->getItems()) > 0, 'invoiceSearch returned empty list');
     });
 
-    $runner->run('widgetCreate', function () use ($client, $widgetOrderId): void {
+    $runner->run('widgetCreate', function () use ($client, $option, $widgetOrderId): void {
         $widget = new WidgetCreate(7.3, $widgetOrderId);
         $widget->setCurrency('USD')->setLang('ru-RU')->setWidgetDescription('paycrypto php client e2e');
-        $result = $client->widgetCreate($widget);
+        $result = $client->widgetCreate(
+            $widget,
+            cryptocurrency: $option->getCryptocurrency(),
+            network: $option->getNetwork(),
+        );
         assertTrue($result->isSuccess() === true, 'widgetCreate isSuccess=false');
-        assertTrue((int)$result->getId() > 0, 'widget invoice id must be > 0');
+        assertTrue(is_string($result->getId()) && $result->getId() !== '', 'widget invoice UUID is empty');
         assertTrue($result->getWidgetUrl() !== '', 'widget url is empty');
-    });
-
-    $runner->run('invoiceConfirm', function () use ($client, &$invoiceId): void {
-        $confirm = new InvoiceConfirm($invoiceId, 'paycrypto-e2e-tx-' . time());
-        $result = $client->invoiceConfirm($confirm);
-        assertTrue($result->isSuccess() === true, 'invoiceConfirm isSuccess=false');
-        assertTrue($result->getStatus() === 'paid_manually', 'invoice status must be paid_manually');
     });
 
     $runner->run('userDetail', function () use ($client): void {
@@ -146,11 +151,6 @@ function run(): void
         assertTrue($status->isSupported() === true, 'USD must be supported');
     });
 
-    $runner->run('private-key auth', function () use ($clientPrivate): void {
-        $user = $clientPrivate->userDetail();
-        assertTrue($user->isSuccess() === true, 'private-key auth failed');
-    });
-
     $runner->run('negative 400 duplicate client_reference_id', function () use ($client, $orderId): void {
         $command = new InvoiceCreate(1.1, $orderId);
         try {
@@ -163,16 +163,15 @@ function run(): void
 
     $runner->run('negative 404 invoiceDetail not found', function () use ($client): void {
         try {
-            $client->invoiceDetail(999999999);
+            $client->invoiceDetail('00000000-0000-0000-0000-000000000000');
             throw new RuntimeException('Expected ClientFailureException');
         } catch (ClientFailureException $e) {
             assertFailureStatus($e, 404);
         }
     });
 
-    $runner->run('negative 401 invalid signature', function (): void {
-        putenv('PAYCRYPTO_PRIVATE_KEY=bad_private_key');
-        $badClient = PayCryptoClientFactory::createFromEnv('signature');
+    $runner->run('negative 401 invalid signature', function () use ($publicKey, $baseUrl): void {
+        $badClient = new PayCryptoClient($publicKey, 'bad_private_key', $baseUrl);
         try {
             $badClient->userDetail();
             throw new RuntimeException('Expected AuthFailureException');
