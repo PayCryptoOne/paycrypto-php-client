@@ -15,9 +15,9 @@ final class InvoiceListItem
         return $this->data;
     }
 
-    public function getId(): int
+    public function getId(): string
     {
-        return (int)($this->data['id'] ?? 0);
+        return (string)($this->data['id'] ?? '');
     }
 
     public function getMerchantId(): string

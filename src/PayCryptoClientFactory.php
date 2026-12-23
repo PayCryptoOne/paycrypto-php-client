@@ -13,10 +13,11 @@ final class PayCryptoClientFactory
     public static function createFromSignature(
         string $publicKey,
         string $privateKey,
-        string $baseUrl = 'https://api.paycrypto.one/api/v1/'
+        string $baseUrl = 'https://api.paycrypto.one/api/v1/',
+        int $signatureVersion = 1
     ): CryptoScanClient {
         $auth = AuthFactory::signature($publicKey, $privateKey);
-        $provider = new HttpClientProvider(new PayCryptoHttpClient($baseUrl));
+        $provider = new HttpClientProvider(new PayCryptoHttpClient($baseUrl, $privateKey, $signatureVersion));
         $provider->setAuthCredentials($auth);
         return new CryptoScanClient($auth, $provider);
     }
